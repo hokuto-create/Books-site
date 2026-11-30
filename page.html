@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache">
+<meta name="theme-color" content="#1b2644">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="本棚">
+<title>本棚</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap">
+<style>
+  :root {
+    --paper: #f5f1e8; --card: #fffdf9; --tint: #fbf6ef;
+    --ink: #1d2943; --ink2: #4f576b; --mute: #6b7080; --line: #e9e2d4; --line2: #d9cebb;
+    --navy: #1b2644; --cream: #f6efdf; --gold: #a37d45; --gold-d: #7d5f30; --gold-l: #dcc08a; --red: #b3332a;
+    --sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+    --mincho: "Shippori Mincho", "Hiragino Mincho ProN", serif;
+    --serif-en: "Cormorant Garamond", "Times New Roman", serif;
+    --shadow: 0 1px 2px rgba(27, 38, 68, .05), 0 8px 24px rgba(27, 38, 68, .06);
+  }
+  html { -webkit-text-size-adjust: 100%; font-variant-numeric: lining-nums; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 0 16px; box-sizing: border-box; }
+  .cover { position: relative; overflow: hidden; color: var(--cream); padding: 22px 0 64px;
+    background: radial-gradient(120% 140% at 100% 0%, rgba(62, 86, 145, .55) 0%, rgba(62, 86, 145, 0) 60%),
+      linear-gradient(165deg, #22305a 0%, #1a2546 55%, #131b35 100%); }
+  .cover::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+    background: linear-gradient(90deg, rgba(220, 192, 138, 0), rgba(220, 192, 138, .8) 50%, rgba(220, 192, 138, 0)); }
+  .cover::after { content: "¶"; position: absolute; right: -4px; top: -48px; font-family: var(--serif-en); font-size: 230px;
+    line-height: 1; color: rgba(220, 192, 138, .08); pointer-events: none; }
+  .cover .wrap { position: relative; z-index: 1; }
+  .eb { font-family: var(--serif-en); font-style: italic; font-weight: 500; font-size: 16px; letter-spacing: .14em; color: var(--gold-l); }
+  h1 { margin: 12px 0 6px; font-family: var(--mincho); font-size: 36px; font-weight: 700; letter-spacing: .12em; color: #f8f2e4; }
+  .sub { margin: 0; font-size: 13px; color: rgba(246, 239, 223, .72); }
+  main { margin-top: -40px; padding-bottom: 48px; position: relative; z-index: 2; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 20px; }
+  /* 合言葉 */
+  #lock h2 { margin: 0 0 6px; font-family: var(--mincho); font-size: 19px; }
+  #lock p { margin: 0 0 14px; font-size: 14px; line-height: 1.7; color: var(--ink2); }
+  #lock form { display: flex; gap: 8px; }
+  #lock input { flex: 1; min-width: 0; font-size: 16px; padding: 11px 12px; border: 1px solid var(--line2); border-radius: 10px; background: #fff; color: var(--ink); }
+  .btn { font: inherit; font-size: 15px; font-weight: 700; padding: 11px 16px; border-radius: 10px; border: 0; cursor: pointer;
+    background: var(--navy); color: var(--cream); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+  .btn.ghost { background: #fff; color: var(--navy); box-shadow: inset 0 0 0 1px var(--line2); }
+  .btn.gold { background: var(--gold-d); color: #fff; }
+  #lockMsg { min-height: 1.4em; margin-top: 8px; font-size: 13px; color: var(--red); }
+  /* 本の一覧 */
+  .shelf { display: grid; gap: 12px; }
+  .book { display: grid; grid-template-columns: 54px 1fr; gap: 14px; align-items: center; width: 100%; text-align: left; font: inherit;
+    color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 14px 16px; cursor: pointer; }
+  .spine { height: 72px; border-radius: 3px 6px 6px 3px; background: linear-gradient(90deg, #131b35 0 6px, #22305a 6px);
+    box-shadow: inset -1px 0 0 rgba(220, 192, 138, .5); display: flex; align-items: center; justify-content: center;
+    font-family: var(--serif-en); font-size: 22px; font-weight: 600; color: var(--gold-l); }
+  .bt { font-family: var(--mincho); font-size: 18px; font-weight: 700; line-height: 1.45; }
+  .ba { margin-top: 2px; font-size: 13px; color: var(--ink2); }
+  .bm { margin-top: 6px; font-size: 12px; color: var(--mute); font-family: var(--sans); }
+  .bm b { font-family: var(--serif-en); font-size: 15px; font-weight: 600; color: var(--gold-d); }
+  .empty { text-align: center; padding: 28px 16px; color: var(--ink2); font-size: 14px; line-height: 1.8; }
+  /* 本を開く */
+  #sheet { position: fixed; inset: 0; background: rgba(19, 27, 53, .45); display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+  #sheet[hidden] { display: none; }
+  #sheet .panel { width: 100%; max-width: 640px; border-radius: 18px 18px 0 0; padding: 22px 20px calc(22px + env(safe-area-inset-bottom)); }
+  #sTitle { margin: 0; font-family: var(--mincho); font-size: 20px; line-height: 1.5; }
+  #sMeta { margin: 4px 0 14px; font-size: 13px; color: var(--ink2); }
+  #sMemo { margin: 0 0 14px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-bottom: 8px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .2s; }
+  #sMsg { font-size: 13px; color: var(--ink2); min-height: 1.4em; }
+  .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .acts .btn { padding: 13px 10px; }
+  .acts .wide { grid-column: 1 / -1; }
+  footer { margin-top: 28px; text-align: center; font-size: 12px; color: var(--mute); }
+  footer button { font: inherit; background: none; border: 0; color: var(--mute); text-decoration: underline; cursor: pointer; }
+  @media (min-width: 760px) { .shelf { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header class="cover"><div class="wrap">
+  <div class="eb">Private Bookshelf</div>
+  <h1>本棚</h1>
+  <p class="sub" id="sub">合言葉を入れた端末でだけ読めます</p>
+</div></header>
+<main class="wrap">
+  <section id="lock" class="panel" hidden>
+    <h2>合言葉</h2>
+    <p>この端末で最初の1回だけ入れます。次からは入れなくても開きます。</p>
+    <form id="lockForm"><input id="lockPass" type="password" autocomplete="current-password" placeholder="合言葉"><button class="btn">開く</button></form>
+    <div id="lockMsg"></div>
+  </section>
+  <section id="shelf" class="shelf"></section>
+  <footer id="foot" hidden><button id="forget">この端末の鍵を消す</button></footer>
+</main>
+<div id="sheet" hidden><div class="panel">
+  <h2 id="sTitle"></h2>
+  <div id="sMeta"></div>
+  <p id="sMemo" hidden></p>
+  <div class="bar"><i id="sBar"></i></div>
+  <div id="sMsg"></div>
+  <div class="acts" id="sActs"></div>
+</div></div>
+<script type="application/json" id="enc">__ENC__</script>
+<script>
+var APP_VERSION = "__APP_VERSION__", KK = "books-site-key";
+// 公開中の版と違えば読み込み直す（ホーム画面のアプリの古いキャッシュ対策）
+async function checkVersion() {
+  try {
+    var t = await (await fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" })).text();
+    var m = t.match(/APP_VERSION = "(\w+)"/);
+    if (m && m[1] !== APP_VERSION && m[1] !== "__APP_" + "VERSION__") location.replace(location.pathname + "?v=" + Date.now());
+  } catch (e) {}
+}
+document.addEventListener("visibilitychange", function () { if (!document.hidden) checkVersion(); });
+checkVersion();
+
+function bytes(t) { var b = atob(t), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+function b64(u) { var t = ""; for (var i = 0; i < u.length; i++) t += String.fromCharCode(u[i]); return btoa(t); }
+function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+var KEY = null;
+async function tryKey(raw, p) {
+  try {
+    var k = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+    var t = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(p.iv) }, k, bytes(p.ct)));
+    KEY = k; return JSON.parse(t);
+  } catch (e) { return null; }
+}
+async function unlock() {
+  var p = JSON.parse(document.getElementById("enc").textContent);
+  if (!p) { document.getElementById("shelf").innerHTML = '<div class="panel empty">まだ本がありません</div>'; return null; }
+  var saved = null;
+  try { saved = localStorage.getItem(KK); } catch (e) {}
+  var cat = saved ? await tryKey(bytes(saved), p) : null;
+  if (cat) return cat;
+  var box = document.getElementById("lock"), inp = document.getElementById("lockPass"), msg = document.getElementById("lockMsg");
+  box.hidden = false;
+  cat = await new Promise(function (done) {
+    document.getElementById("lockForm").addEventListener("submit", async function (e) {
+      e.preventDefault();
+      // 大文字・全角・空白・ハイフンの違いは気にしない（build.py と同じ）
+      var pass = inp.value.normalize("NFKC").toLowerCase().replace(/[\s\-‐-―ー]/g, "");
+      if (!pass) return;
+      msg.textContent = "確かめています…";
+      try {
+        var base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
+        var raw = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256",
+          salt: new TextEncoder().encode(p.salt), iterations: p.iter }, base, 256));
+        var c = await tryKey(raw, p);
+        if (!c) { msg.textContent = "合言葉が違います"; return; }
+        try { localStorage.setItem(KK, b64(raw)); } catch (e2) {}
+        done(c);
+      } catch (e3) { msg.textContent = "この端末では開けませんでした（" + e3 + "）"; }
+    });
+    inp.focus();
+  });
+  box.hidden = true;
+  return cat;
+}
+function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB"; }
+function render(cat) {
+  var shelf = document.getElementById("shelf");
+  document.getElementById("sub").textContent = cat.length + " 冊";
+  document.getElementById("foot").hidden = false;
+  if (!cat.length) { shelf.innerHTML = '<div class="panel empty">まだ本がありません</div>'; return; }
+  shelf.innerHTML = cat.map(function (b, i) {
+    return '<button class="book" data-i="' + i + '"><div class="spine">' + String(i + 1).padStart(2, "0") + '</div><div>' +
+      '<div class="bt">' + esc(b.title) + '</div>' + (b.author ? '<div class="ba">' + esc(b.author) + '</div>' : "") +
+      '<div class="bm"><b>' + b.pages + '</b> ページ　' + mb(b.size) + (b.added ? '　' + esc(b.added) : "") + '</div></div></button>';
+  }).join("");
+  shelf.querySelectorAll(".book").forEach(function (el) { el.onclick = function () { openBook(cat[+el.dataset.i]); }; });
+}
+var current = null;
+async function openBook(b) {
+  var sheet = document.getElementById("sheet"), bar = document.getElementById("sBar"), msg = document.getElementById("sMsg"), acts = document.getElementById("sActs");
+  var token = current = {};
+  document.getElementById("sTitle").textContent = b.title;
+  document.getElementById("sMeta").textContent = (b.author ? b.author + "　" : "") + b.pages + " ページ・" + mb(b.size);
+  var memo = document.getElementById("sMemo"); memo.hidden = !b.memo; memo.textContent = b.memo || "";
+  bar.style.width = "0"; msg.textContent = "読み込んでいます…";
+  acts.innerHTML = '<button class="btn ghost wide" id="sClose">閉じる</button>';
+  document.getElementById("sClose").onclick = closeSheet;
+  sheet.hidden = false;
+  try {
+    var bufs = [], got = 0, total = b.size + 16;
+    for (var n = 0; n < b.parts; n++) {
+      var res = await fetch("lock/" + b.file + "-" + n + ".bin?v=" + b.ver);
+      if (!res.ok) throw new Error("ファイルが見つかりません（" + res.status + "）");
+      var rd = res.body.getReader();
+      for (;;) {
+        var r = await rd.read();
+        if (r.done) break;
+        bufs.push(r.value); got += r.value.length;
+        if (token !== current) return;
+        bar.style.width = Math.min(100, got / total * 100) + "%";
+        msg.textContent = "読み込んでいます… " + mb(got) + " / " + mb(total);
+      }
+    }
+    var all = new Uint8Array(got), o = 0;
+    bufs.forEach(function (u) { all.set(u, o); o += u.length; });
+    bar.style.width = "100%"; msg.textContent = "開いています…";
+    var pdf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(b.iv) }, KEY, all);
+    if (token !== current) return;
+    var name = b.title.replace(/[\\/:*?"<>|]/g, "_") + ".pdf";
+    var file = new File([pdf], name, { type: "application/pdf" });
+    var url = URL.createObjectURL(file);
+    token.url = url;
+    msg.textContent = "準備ができました";
+    var share = navigator.canShare && navigator.canShare({ files: [file] });
+    acts.innerHTML = '<a class="btn" href="' + url + '" target="_blank" rel="noopener">開く</a>' +
+      '<a class="btn ghost" href="' + url + '" download="' + esc(name) + '">保存</a>' +
+      (share ? '<button class="btn gold wide" id="sShare">ノートアプリなどに送る</button>' : "") +
+      '<button class="btn ghost wide" id="sClose">閉じる</button>';
+    document.getElementById("sClose").onclick = closeSheet;
+    if (share) document.getElementById("sShare").onclick = function () { navigator.share({ files: [file], title: b.title }).catch(function () {}); };
+  } catch (e) { msg.textContent = "開けませんでした（" + (e.message || e) + "）"; }
+}
+function closeSheet() {
+  if (current && current.url) setTimeout(URL.revokeObjectURL.bind(URL, current.url), 60000);
+  current = null;
+  document.getElementById("sheet").hidden = true;
+}
+document.getElementById("sheet").addEventListener("click", function (e) { if (e.target.id === "sheet") closeSheet(); });
+document.getElementById("forget").onclick = function () {
+  if (!confirm("この端末に覚えた鍵を消しますか？（次に開くときに合言葉が要ります）")) return;
+  try { localStorage.removeItem(KK); } catch (e) {}
+  location.reload();
+};
+unlock().then(function (cat) { if (cat) render(cat); });
+</script>
+</body>
+</html>
