@@ -127,9 +127,9 @@
   </div>
   <div class="acts" id="sActs"></div>
 </div></div>
-<script type="application/json" id="enc">{"v": 2, "salt": "books:site-key:v1", "iter": 600000, "iv": "vkgs0tGaVdFKZnr3", "ct": "2cLbkyXmbmSj5gzAQR42pvtMXDHtkz4+wRxD7+aCninoxzsQfnQEY4oZ68P+tMldAc0f2Y+mfYy2uV3DGSsJcALeJA195sT4/sj9tCn42oOxokBWo5LSrBMQSLU2+wkqEo2wc1LKNXw3W/UghJMWuMtVbChmja8XRmak5qOvow0fCV10I2jWUU/2pHDgIaRO/rW+kju3tPpSi6oStrvZHBf2tci3XlbkzKcZHtgjSQJeMuiXXado1xiR1kN+GI+xC3a/iZueHNgrRxwuq1YUkrBucHeoOhi94APV7NRKeDqyPVfw4688yEVInM/zW4/TF0aGRU5iJb9aIos5sFTmxCl7kp3FWPug55Pb6oD360BUHVu/HkYaB5Q+5D9hV2xPuwRCTlgldjSSNWA="}</script>
+<script type="application/json" id="enc">{"v": 2, "salt": "books:site-key:v1", "iter": 600000, "iv": "f5kr356QpayK/k5A", "ct": "B2cEnUDfBSrEE9mPlKzs9IQf7+c+MGEOt+2WjyD/XW35DPEnhko9NFV7oe+6AvpiBlcfq39C0AENzmCxZgqOauQ2XHR5UmTzhcBwTy3CrD8UsembwAO+I1ZLg61S6VBVrizRF9ixUQh6JqD13GmBJbvquBLu/gBM2h2QpYMtxS6qD8t4Udf6pu1walKERyqmFbg5jthTv2bjMjMmivoIAoNhvpF44f1LcUPq4gIruYXkc/L4TwPO11Lagmq3hAPV4If6aCBZvQ2qiVoOFyIy2rA71/SRTnLhy6WaBTd2sGxFySEQfhwQiMjspau2brVRJ0uEvfBXKwfX4cKSOS18GKDBo3ppA63pq6m5eo7EHTTENvknASArbSQ5yLLsO8J/3PfFuWRW40taI60="}</script>
 <script>
-var APP_VERSION = "b2644f663957", KK = "books-site-key";
+var APP_VERSION = "9ca4d5d90789", KK = "books-site-key";
 // 公開中の版と違えば読み込み直す（ホーム画面のアプリの古いキャッシュ対策）
 async function checkVersion() {
   try {
@@ -331,13 +331,15 @@ function buildPdf(title, author, pages, jpg, outl) {
       " /BitsPerComponent 8 /Filter /DCTDecode /Length " + jpg[i].length + " >>\nstream\n", jpg[i], "\nendstream"]);
   }
   if (tops.length) {
-    obj(O0, "<< /Type /Outlines /First " + tops[0].obj + " 0 R /Last " + tops[tops.length - 1].obj + " 0 R /Count " + tops.length + " >>");
+    // しおりは開いた状態にする（/Count は、開いたときに見える下の項目の数）
+    var vis = function (list) { return list.reduce(function (n, it) { return n + 1 + vis(it.kids); }, 0); };
+    obj(O0, "<< /Type /Outlines /First " + tops[0].obj + " 0 R /Last " + tops[tops.length - 1].obj + " 0 R /Count " + vis(tops) + " >>");
     (function write(list, parent) {
       list.forEach(function (it, k) {
         var d = "<< /Title " + u16(it.title) + " /Parent " + parent + " 0 R";
         if (k > 0) d += " /Prev " + list[k - 1].obj + " 0 R";
         if (k < list.length - 1) d += " /Next " + list[k + 1].obj + " 0 R";
-        if (it.kids.length) d += " /First " + it.kids[0].obj + " 0 R /Last " + it.kids[it.kids.length - 1].obj + " 0 R /Count -" + it.kids.length;
+        if (it.kids.length) d += " /First " + it.kids[0].obj + " 0 R /Last " + it.kids[it.kids.length - 1].obj + " 0 R /Count " + vis(it.kids);
         obj(it.obj, d + " /Dest [" + (P0 + 3 * it.page) + " 0 R /Fit] >>");
         write(it.kids, it.obj);
       });
