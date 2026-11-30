@@ -331,13 +331,15 @@ function buildPdf(title, author, pages, jpg, outl) {
       " /BitsPerComponent 8 /Filter /DCTDecode /Length " + jpg[i].length + " >>\nstream\n", jpg[i], "\nendstream"]);
   }
   if (tops.length) {
-    obj(O0, "<< /Type /Outlines /First " + tops[0].obj + " 0 R /Last " + tops[tops.length - 1].obj + " 0 R /Count " + tops.length + " >>");
+    // しおりは開いた状態にする（/Count は、開いたときに見える下の項目の数）
+    var vis = function (list) { return list.reduce(function (n, it) { return n + 1 + vis(it.kids); }, 0); };
+    obj(O0, "<< /Type /Outlines /First " + tops[0].obj + " 0 R /Last " + tops[tops.length - 1].obj + " 0 R /Count " + vis(tops) + " >>");
     (function write(list, parent) {
       list.forEach(function (it, k) {
         var d = "<< /Title " + u16(it.title) + " /Parent " + parent + " 0 R";
         if (k > 0) d += " /Prev " + list[k - 1].obj + " 0 R";
         if (k < list.length - 1) d += " /Next " + list[k + 1].obj + " 0 R";
-        if (it.kids.length) d += " /First " + it.kids[0].obj + " 0 R /Last " + it.kids[it.kids.length - 1].obj + " 0 R /Count -" + it.kids.length;
+        if (it.kids.length) d += " /First " + it.kids[0].obj + " 0 R /Last " + it.kids[it.kids.length - 1].obj + " 0 R /Count " + vis(it.kids);
         obj(it.obj, d + " /Dest [" + (P0 + 3 * it.page) + " 0 R /Fit] >>");
         write(it.kids, it.obj);
       });
