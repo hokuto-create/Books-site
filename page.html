@@ -63,7 +63,28 @@
   /* 本を開く */
   #sheet { position: fixed; inset: 0; background: rgba(19, 27, 53, .45); display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
   #sheet[hidden] { display: none; }
-  #sheet .panel { width: 100%; max-width: 640px; border-radius: 18px 18px 0 0; padding: 22px 20px calc(22px + env(safe-area-inset-bottom)); }
+  #sheet .panel { width: 100%; max-width: 640px; border-radius: 18px 18px 0 0; padding: 22px 20px calc(22px + env(safe-area-inset-bottom));
+    max-height: 88vh; max-height: 88dvh; box-sizing: border-box; display: flex; flex-direction: column; }
+  /* 目次（どこを開くか） */
+  .toc { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    margin: 0 -20px; padding: 0 20px; border-top: 1px solid var(--line); }
+  .toc .tl { padding: 16px 0; font-size: 14px; color: var(--ink2); }
+  .toc button { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 14px; text-align: left;
+    font: inherit; color: var(--ink); background: none; border: 0; border-bottom: 1px solid var(--line); padding: 12px 2px; cursor: pointer; }
+  .toc button:active:not(:disabled) { background: var(--tint); }
+  .toc button:disabled { color: var(--mute); cursor: default; }
+  .toc .tt { font-family: var(--mincho); font-size: 16px; line-height: 1.5; }
+  .toc .head .tt { font-weight: 700; }
+  .toc .lv1 { padding-left: 18px; }
+  .toc .lv2 { padding-left: 36px; }
+  .toc .tp { flex: none; font-family: var(--serif-en); font-size: 16px; font-weight: 600; color: var(--gold-d); white-space: nowrap; }
+  .toc .tp small { font-family: var(--sans); font-size: 11px; font-weight: 400; color: var(--mute); margin-left: 4px; }
+  .toc button:disabled .tp { font-family: var(--sans); font-size: 12px; font-weight: 400; color: var(--mute); }
+  .toc .all { padding: 14px 2px; }
+  .toc .all .tt { font-weight: 700; font-size: 17px; }
+  #sSec { margin: 2px 0 12px; font-family: var(--mincho); font-size: 17px; font-weight: 700; }
+  #sSec span { font-family: var(--serif-en); font-weight: 600; color: var(--gold-d); margin-left: 6px; }
+  .tp i, #sSec i { font-style: normal; font-family: var(--sans); font-weight: 400; font-size: .75em; margin: 0 .15em; }
   #sTitle { margin: 0; font-family: var(--mincho); font-size: 20px; line-height: 1.5; }
   #sMeta { margin: 4px 0 14px; font-size: 13px; color: var(--ink2); }
   #sMemo { margin: 0 0 14px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; }
@@ -98,8 +119,12 @@
   <h2 id="sTitle"></h2>
   <div id="sMeta"></div>
   <p id="sMemo" hidden></p>
-  <div class="bar"><i id="sBar"></i></div>
-  <div id="sMsg"></div>
+  <div id="sToc" class="toc"></div>
+  <div id="sLoad" hidden>
+    <div id="sSec"></div>
+    <div class="bar"><i id="sBar"></i></div>
+    <div id="sMsg"></div>
+  </div>
   <div class="acts" id="sActs"></div>
 </div></div>
 <script type="application/json" id="enc">__ENC__</script>
@@ -171,55 +196,162 @@ function render(cat) {
   }).join("");
   shelf.querySelectorAll(".book").forEach(function (el) { el.onclick = function () { openBook(cat[+el.dataset.i]); }; });
 }
-var current = null;
+// ---------- 本を開く：目次（どこを開くか）→ 選んだところのページだけを読み込み、その場で PDF にする ----------
+var current = null, BOOK = null, IDX = null;
+function $(id) { return document.getElementById(id); }
+function rng(a, b) { return a === b ? "p." + a : a + "<i>〜</i>" + b; }   // ページの範囲（HTML。〜は細く）
+function acts(html, handlers) {
+  $("sActs").innerHTML = html;
+  Object.keys(handlers).forEach(function (id) { var el = $(id); if (el) el.onclick = handlers[id]; });
+}
+function cancel() {                       // 読み込み中のものをやめ、作った PDF を片づける
+  if (current && current.url) setTimeout(URL.revokeObjectURL.bind(URL, current.url), 60000);
+  current = {};
+}
 async function openBook(b) {
-  var sheet = document.getElementById("sheet"), bar = document.getElementById("sBar"), msg = document.getElementById("sMsg"), acts = document.getElementById("sActs");
-  var token = current = {};
-  document.getElementById("sTitle").textContent = b.title;
-  document.getElementById("sMeta").textContent = (b.author ? b.author + "　" : "") + b.pages + " ページ・" + mb(b.size);
-  var memo = document.getElementById("sMemo"); memo.hidden = !b.memo; memo.textContent = b.memo || "";
-  bar.style.width = "0"; msg.textContent = "読み込んでいます…";
-  acts.innerHTML = '<button class="btn ghost wide" id="sClose">閉じる</button>';
-  document.getElementById("sClose").onclick = closeSheet;
-  sheet.hidden = false;
+  cancel();
+  var token = current;
+  BOOK = b; IDX = null;
+  $("sTitle").textContent = b.title;
+  $("sMeta").textContent = (b.author ? b.author + "　" : "") + b.pages + " ページ・" + mb(b.size);
+  $("sMemo").hidden = !b.memo; $("sMemo").textContent = b.memo || "";
+  $("sToc").hidden = false; $("sLoad").hidden = true;
+  $("sToc").innerHTML = '<div class="tl">目次を読み込んでいます…</div>';
+  acts('<button class="btn ghost wide" id="sClose">閉じる</button>', { sClose: closeSheet });
+  $("sheet").hidden = false;
   try {
-    var bufs = [], got = 0, total = b.size + 16;
-    for (var n = 0; n < b.parts; n++) {
-      var res = await fetch("lock/" + b.file + "-" + n + ".bin?v=" + b.ver);
-      if (!res.ok) throw new Error("ファイルが見つかりません（" + res.status + "）");
-      var rd = res.body.getReader();
-      for (;;) {
-        var r = await rd.read();
-        if (r.done) break;
-        bufs.push(r.value); got += r.value.length;
-        if (token !== current) return;
-        bar.style.width = Math.min(100, got / total * 100) + "%";
-        msg.textContent = "読み込んでいます… " + mb(got) + " / " + mb(total);
-      }
-    }
-    var all = new Uint8Array(got), o = 0;
-    bufs.forEach(function (u) { all.set(u, o); o += u.length; });
-    bar.style.width = "100%"; msg.textContent = "開いています…";
-    var pdf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(b.iv) }, KEY, all);
+    var r = await fetch("lock/" + b.file + "/index.json?v=" + b.ver);
+    if (!r.ok) throw new Error("目次が見つかりません（" + r.status + "）");
+    var p = await r.json();
+    var idx = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(p.iv) }, KEY, bytes(p.ct))));
     if (token !== current) return;
-    var name = b.title.replace(/[\\/:*?"<>|]/g, "_") + ".pdf";
-    var file = new File([pdf], name, { type: "application/pdf" });
-    var url = URL.createObjectURL(file);
-    token.url = url;
-    msg.textContent = "準備ができました";
-    var share = navigator.canShare && navigator.canShare({ files: [file] });
-    acts.innerHTML = '<a class="btn" href="' + url + '" target="_blank" rel="noopener">開く</a>' +
-      '<a class="btn ghost" href="' + url + '" download="' + esc(name) + '">保存</a>' +
-      (share ? '<button class="btn gold wide" id="sShare">ノートアプリなどに送る</button>' : "") +
-      '<button class="btn ghost wide" id="sClose">閉じる</button>';
-    document.getElementById("sClose").onclick = closeSheet;
-    if (share) document.getElementById("sShare").onclick = function () { navigator.share({ files: [file], title: b.title }).catch(function () {}); };
-  } catch (e) { msg.textContent = "開けませんでした（" + (e.message || e) + "）"; }
+    IDX = idx;
+    showToc();
+  } catch (e) { $("sToc").innerHTML = '<div class="tl">開けませんでした（' + esc(e.message || e) + '）</div>'; }
+}
+function showToc() {
+  cancel();
+  var b = BOOK, idx = IDX, N = idx.pages.length, rows = [];
+  // 1行：押すと from〜to のページを開く。まだ届いていないページから始まるものは押せない（途中までなら、そこまでを開く）
+  function row(title, from, end, cls) {
+    var to = Math.min(end, N), ok = from <= N;
+    var tp = !ok ? "まだ" : rng(from, to) + (end > N ? "<small>続きはまだ</small>" : "");
+    rows.push({ html: '<button class="' + cls + '"' + (ok ? "" : " disabled") + '><span class="tt">' + esc(title) + '</span><span class="tp">' + tp + '</span></button>',
+      go: ok ? function () { openRange(title, from, to); } : null });
+  }
+  row("全部", 1, Math.max(N, b.total || N), "all head");
+  idx.toc.forEach(function (t, i) {
+    var lv = t.level || 0, nx = idx.toc[i + 1];
+    row(t.title, t.start, t.end, "lv" + lv + (nx && (nx.level || 0) > lv ? " head" : ""));
+  });
+  $("sToc").innerHTML = rows.map(function (r) { return r.html; }).join("");
+  $("sToc").querySelectorAll("button").forEach(function (el, k) { if (rows[k].go) el.onclick = rows[k].go; });
+  $("sToc").hidden = false; $("sLoad").hidden = true;
+  acts('<button class="btn ghost wide" id="sClose">閉じる</button>', { sClose: closeSheet });
+}
+async function openRange(label, from, to) {
+  cancel();
+  var token = current, b = BOOK, idx = IDX, pages = idx.pages.slice(from - 1, to), bar = $("sBar"), msg = $("sMsg");
+  $("sToc").hidden = true; $("sLoad").hidden = false;
+  $("sSec").innerHTML = esc(label) + "<span>" + rng(from, to) + "</span>";
+  bar.style.width = "0"; msg.textContent = "読み込んでいます…";
+  acts('<button class="btn ghost wide" id="sBack">目次に戻る</button>', { sBack: showToc });
+  var jpg = new Array(pages.length), next = 0, done = 0;
+  async function worker() {              // 6本ずつ並べて読み込み、1ページずつ復号する
+    while (next < pages.length) {
+      var k = next++;
+      var r = await fetch("lock/" + b.file + "/" + pages[k].f + ".bin");
+      if (!r.ok) throw new Error(pages[k].n + " ページが見つかりません（" + r.status + "）");
+      var u = new Uint8Array(await r.arrayBuffer());
+      jpg[k] = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: u.subarray(0, 12) }, KEY, u.subarray(12)));
+      if (token !== current) throw "cancel";
+      done++;
+      bar.style.width = (done / pages.length * 100) + "%";
+      msg.textContent = "読み込んでいます… " + done + " / " + pages.length + " ページ";
+    }
+  }
+  try {
+    var ws = []; for (var w = 0; w < 6; w++) ws.push(worker());
+    await Promise.all(ws);
+  } catch (e) {
+    if (e === "cancel" || token !== current) return;
+    msg.textContent = "開けませんでした（" + (e.message || e) + "）"; return;
+  }
+  // PDF のしおり：選んだところに始まりがある目次の項目（2つ以上あるとき）
+  var outl = idx.toc.filter(function (t) { return t.start >= from && t.start <= to; })
+    .map(function (t) { return { title: t.title, page: t.start - from, level: t.level || 0 }; });
+  var title = label === "全部" ? b.title : b.title + "　" + label;
+  var blob = buildPdf(title, b.author || "", pages, jpg, outl.length > 1 ? outl : []);
+  jpg = null;
+  var name = title.replace(/[\\/:*?"<>|]/g, "_") + ".pdf";
+  var file = new File([blob], name, { type: "application/pdf" });
+  var url = URL.createObjectURL(file);
+  token.url = url;
+  msg.textContent = "準備ができました（" + pages.length + " ページ・" + mb(file.size) + "）";
+  var share = navigator.canShare && navigator.canShare({ files: [file] });
+  acts('<a class="btn" href="' + url + '" target="_blank" rel="noopener">開く</a>' +
+    '<a class="btn ghost" href="' + url + '" download="' + esc(name) + '">保存</a>' +
+    (share ? '<button class="btn gold wide" id="sShare">ノートアプリなどに送る</button>' : "") +
+    '<button class="btn ghost" id="sBack">目次に戻る</button><button class="btn ghost" id="sClose">閉じる</button>',
+    { sBack: showToc, sClose: closeSheet,
+      sShare: function () { navigator.share({ files: [file], title: title }).catch(function () {}); } });
+}
+// ページの JPEG から PDF を作る（build.py の make_pdf と同じ形。幅は A4、高さは写真の縦横比。傾いたページは真ん中を中心に回して描く）。
+// outl：しおり [{title, page（0 から）, level}]。level で入れ子にする
+function buildPdf(title, author, pages, jpg, outl) {
+  var te = new TextEncoder(), parts = [], off = 0, offs = [];
+  function put(x) { var u = typeof x === "string" ? te.encode(x) : x; parts.push(u); off += u.length; }
+  function obj(n, body) { offs[n] = off; put(n + " 0 obj\n"); [].concat(body).forEach(put); put("\nendobj\n"); }
+  function u16(s) { var h = "<FEFF"; for (var i = 0; i < s.length; i++) h += ("000" + s.charCodeAt(i).toString(16)).slice(-4).toUpperCase(); return h + ">"; }
+  var W = 595.28, N = pages.length, P0 = 4, O0 = 4 + 3 * N, tops = [], stack = [], nextObj;
+  outl.forEach(function (t) {
+    var it = { title: t.title, page: t.page, kids: [] };
+    while (stack.length && stack[stack.length - 1].level >= t.level) stack.pop();
+    (stack.length ? stack[stack.length - 1].it.kids : tops).push(it);
+    stack.push({ level: t.level, it: it });
+  });
+  nextObj = O0 + (tops.length ? 1 : 0);
+  (function number(list) { list.forEach(function (it) { it.obj = nextObj++; number(it.kids); }); })(tops);
+  put(new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52, 10, 37, 226, 227, 207, 211, 10]));   // %PDF-1.4 と、バイナリの印
+  obj(1, "<< /Type /Catalog /Pages 2 0 R" + (tops.length ? " /Outlines " + O0 + " 0 R" : "") + " >>");
+  var kids = []; for (var i = 0; i < N; i++) kids.push((P0 + 3 * i) + " 0 R");
+  obj(2, "<< /Type /Pages /Kids [" + kids.join(" ") + "] /Count " + N + " >>");
+  obj(3, "<< /Title " + u16(title) + " /Author " + u16(author) + " /Producer (Books) >>");
+  for (i = 0; i < N; i++) {
+    var p = pages[i], H = Math.round(W * p.h / p.w * 100) / 100, pn = P0 + 3 * i, rot = "";
+    if (p.r) {   // p' = R(p − c) + c。PDF の cm [cos sin −sin cos e f]、(e, f) = c − R c
+      var t = p.r * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), cx = W / 2, cy = H / 2;
+      rot = [c.toFixed(6), s.toFixed(6), (-s).toFixed(6), c.toFixed(6), (cx - (cx * c - cy * s)).toFixed(2), (cy - (cx * s + cy * c)).toFixed(2)].join(" ") + " cm ";
+    }
+    var cmd = "q " + rot + W.toFixed(2) + " 0 0 " + H.toFixed(2) + " 0 0 cm /Im0 Do Q";
+    obj(pn, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + W.toFixed(2) + " " + H.toFixed(2) + "] /Resources << /XObject << /Im0 " + (pn + 2) +
+      " 0 R >> >> /Contents " + (pn + 1) + " 0 R >>");
+    obj(pn + 1, "<< /Length " + te.encode(cmd).length + " >>\nstream\n" + cmd + "\nendstream");
+    obj(pn + 2, ["<< /Type /XObject /Subtype /Image /Width " + p.w + " /Height " + p.h + " /ColorSpace /" + (p.g ? "DeviceGray" : "DeviceRGB") +
+      " /BitsPerComponent 8 /Filter /DCTDecode /Length " + jpg[i].length + " >>\nstream\n", jpg[i], "\nendstream"]);
+  }
+  if (tops.length) {
+    obj(O0, "<< /Type /Outlines /First " + tops[0].obj + " 0 R /Last " + tops[tops.length - 1].obj + " 0 R /Count " + tops.length + " >>");
+    (function write(list, parent) {
+      list.forEach(function (it, k) {
+        var d = "<< /Title " + u16(it.title) + " /Parent " + parent + " 0 R";
+        if (k > 0) d += " /Prev " + list[k - 1].obj + " 0 R";
+        if (k < list.length - 1) d += " /Next " + list[k + 1].obj + " 0 R";
+        if (it.kids.length) d += " /First " + it.kids[0].obj + " 0 R /Last " + it.kids[it.kids.length - 1].obj + " 0 R /Count -" + it.kids.length;
+        obj(it.obj, d + " /Dest [" + (P0 + 3 * it.page) + " 0 R /Fit] >>");
+        write(it.kids, it.obj);
+      });
+    })(tops, O0);
+  }
+  var xref = "xref\n0 " + nextObj + "\n0000000000 65535 f \n", x = off;
+  for (var n = 1; n < nextObj; n++) xref += ("000000000" + offs[n]).slice(-10) + " 00000 n \n";
+  put(xref + "trailer\n<< /Size " + nextObj + " /Root 1 0 R /Info 3 0 R >>\nstartxref\n" + x + "\n%%EOF\n");
+  return new Blob(parts, { type: "application/pdf" });
 }
 function closeSheet() {
-  if (current && current.url) setTimeout(URL.revokeObjectURL.bind(URL, current.url), 60000);
+  cancel();
   current = null;
-  document.getElementById("sheet").hidden = true;
+  $("sheet").hidden = true;
 }
 document.getElementById("sheet").addEventListener("click", function (e) { if (e.target.id === "sheet") closeSheet(); });
 document.getElementById("forget").onclick = function () {

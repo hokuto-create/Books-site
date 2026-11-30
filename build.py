@@ -5,8 +5,10 @@
       色のないページは自動で白黒にする（--gray＝全部白黒、--color＝全部カラー）。足したページの傾きも測る
   python3 build.py skew <本のid>
       本の全部のページの傾きを測り直す（0.2° 以上なら、PDF を作るときにまっすぐにする。画像は描き直さない）
+  python3 build.py pdf <本のid> <出力.pdf>
+      確かめ用に、本の PDF をこの端末に作る
   python3 build.py
-      PDF を作って暗号にし、index.html を作り直す
+      ページを暗号にし（1ページずつ）、本の一覧・ページの一覧と目次を暗号にして、index.html を作り直す
 
 元データ（写真・本の一覧・合言葉）は private のリポジトリ Books に置く（このリポジトリの隣に clone。場所は環境変数 BOOKS_DATA でも変えられる）。
 このリポジトリ（公開）には、暗号にしたもの（lock/）とページ（index.html）だけが入る。書名もファイル名も暗号の中にしか出ない。
@@ -17,7 +19,6 @@ BASE = pathlib.Path(__file__).parent
 DATA = pathlib.Path(os.environ.get("BOOKS_DATA") or next((d for d in (BASE.parent / "Books", BASE.parent / "books") if d.exists()), BASE.parent / "Books"))
 LOCK = BASE / "lock"
 SALT, ITER = "books:site-key:v1", 600000  # 合言葉から鍵を作るとき（PBKDF2-SHA256）。変えると全端末で入れ直しになる
-CHUNK = 20 * 1024 * 1024   # 暗号のファイルを分ける大きさ（GitHub は 1ファイル 100MB まで。Cloudflare Pages に移すときは 25MB まで）
 MAX_SIDE = 2000            # ページの写真の長い辺（px）。文字が読める大きさで、ファイルを小さく
 JPEG_Q = 82
 A4_W = 595.28              # PDF のページの幅（pt）＝A4 の幅。高さは写真の縦横比
@@ -317,7 +318,39 @@ def make_pdf(title, author, jpgs, rotate=None):
 
 
 # ---------- サイト ----------
+def page_id(book_id, data):
+    """ページの暗号のファイル名（鍵とページの中身から作る16桁。中身が同じなら同じ名前＝足したページの分だけファイルが増える）"""
+    return hmac.new(site_key(), b"page:" + book_id.encode() + b":" + hashlib.sha256(data).digest(), hashlib.sha256).hexdigest()[:16]
+
+
+def encrypt_json(obj, **extra):
+    iv, ct = encrypt(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode())
+    return {"v": 2, **extra, "iv": b64(iv), "ct": b64(ct)}
+
+
+def toc_ranges(toc, total):
+    """目次の各項目のページの範囲 [(始め, 終わり)]。page のない項目（年代の見出しなど）は、すぐ下の項目のページから。
+    終わりは、次の同じかそれより上の段の項目の手前（なければ本の最後 total）"""
+    lv = [t.get("level", 0) for t in toc]
+    start = [None] * len(toc)
+    for i in range(len(toc) - 1, -1, -1):
+        start[i] = toc[i].get("page") or (start[i + 1] if i + 1 < len(toc) else None)
+        if start[i] is None:
+            die(f"目次の「{toc[i]['title']}」のページが決まりません")
+    out = []
+    for i in range(len(toc)):
+        j = next((j for j in range(i + 1, len(toc)) if lv[j] <= lv[i]), None)
+        out.append((start[i], start[j] - 1 if j is not None else total))
+    return out
+
+
 def build():
+    """lock/ の形（v2）：
+    lock/catalog.json            本の一覧（書名・ページ数など。index.html にも埋め込む）
+    lock/<本の印>/index.json      その本のページの一覧（ページごとのファイル名・大きさ・白黒・傾き）と目次
+    lock/<本の印>/<ページの印>.bin  ページの JPEG を暗号にしたもの（先頭 12 バイトが初期化ベクトル）
+    PDF はページで、選んだところ（目次の項目・全部）のページだけを読み込んで、その場で作る"""
+    from PIL import Image
     have_data = (DATA / "site_key.txt").exists()
     LOCK.mkdir(exist_ok=True)
     if not have_data:
@@ -330,24 +363,43 @@ def build():
             jpgs = pages_of(b["id"])
             if not jpgs:
                 print(f"注意: {b['id']} にページがありません（飛ばします）"); continue
-            pdf = make_pdf(b["title"], b.get("author", ""), jpgs, b.get("rotate"))
-            iv, ct = encrypt(pdf)
             fid = file_id(b["id"])
-            parts = [ct[i:i + CHUNK] for i in range(0, len(ct), CHUNK)]
-            for n, part in enumerate(parts):
-                f = LOCK / f"{fid}-{n}.bin"
-                if not f.exists() or f.read_bytes() != part:
-                    f.write_bytes(part)
-                keep.add(f.name)
+            (LOCK / fid).mkdir(exist_ok=True)
+            pages, size, rot = [], 0, b.get("rotate") or {}
+            for p in jpgs:
+                data = p.read_bytes()
+                pid = page_id(b["id"], data)
+                f = LOCK / fid / f"{pid}.bin"
+                if not f.exists():
+                    iv, ct = encrypt(data)
+                    f.write_bytes(iv + ct)
+                keep.add(f"{fid}/{pid}.bin")
+                with Image.open(p) as im:
+                    e = {"n": int(p.stem), "f": pid, "w": im.width, "h": im.height}
+                    if im.mode == "L":
+                        e["g"] = 1
+                if rot.get(str(e["n"])):
+                    e["r"] = rot[str(e["n"])]
+                pages.append(e)
+                size += len(data)
+            if [e["n"] for e in pages] != list(range(1, len(pages) + 1)):
+                die(f"{b['id']} のページの番号が 1 から続いていません")
+            toc, total = b.get("toc", []), max(b.get("total", 0), len(pages))
+            idx = {"pages": pages, "toc": [dict(t, start=s, end=e) for t, (s, e) in zip(toc, toc_ranges(toc, total))]}
+            ienc = encrypt_json(idx)
+            (LOCK / fid / "index.json").write_text(json.dumps(ienc) + "\n")
+            keep.add(f"{fid}/index.json")
             cat.append({"id": b["id"], "title": b["title"], "author": b.get("author", ""), "added": b.get("added", ""),
-                        "memo": b.get("memo", ""), "pages": len(jpgs), "size": len(pdf), "file": fid, "parts": len(parts),
-                        "iv": b64(iv), "ver": hashlib.sha256(ct).hexdigest()[:10]})
-            print(f"  {b['title']}：{len(jpgs)} ページ・{len(pdf) / 1e6:.1f} MB（{len(parts)} 個）")
-        for f in LOCK.iterdir():               # もう使わない暗号は消す
-            if f.name not in keep:
+                        "memo": b.get("memo", ""), "pages": len(pages), "total": total, "size": size, "file": fid,
+                        "ver": hashlib.sha256(ienc["ct"].encode()).hexdigest()[:10]})
+            print(f"  {b['title']}：{len(pages)} ページ・{size / 1e6:.1f} MB・目次 {len(toc)} 項目")
+        for f in sorted(LOCK.rglob("*"), reverse=True):   # もう使わない暗号は消す（中が空になった入れ物も）
+            rel = f.relative_to(LOCK).as_posix()
+            if f.is_file() and rel not in keep:
                 f.unlink()
-        iv, ct = encrypt(json.dumps(cat, ensure_ascii=False, sort_keys=True).encode())
-        enc = {"v": 1, "salt": SALT, "iter": ITER, "iv": b64(iv), "ct": b64(ct)}
+            elif f.is_dir() and not any(f.iterdir()):
+                f.rmdir()
+        enc = encrypt_json(cat, salt=SALT, iter=ITER)
         (LOCK / "catalog.json").write_text(json.dumps(enc) + "\n")
         print(f"本 {len(cat)} 冊")
     page = PAGE.replace("__ENC__", json.dumps(enc) if enc else "null")
@@ -373,6 +425,12 @@ if __name__ == "__main__":
         if len(rest) < 2:
             die("python3 build.py add <本のid> <写真…> [--title 書名] [--author 著者] [--gray|--color] [--shot]")
         add(rest[0], rest[1:], opt.get("title"), opt.get("author"), opt.get("gray"), opt.get("shot", False))
+    elif a and a[0] == "pdf":
+        # 確かめ用：本の PDF をこの端末に作る（サイトで作るものと同じページ・傾き。目次のしおりは付かない）
+        if len(a) != 3:
+            die("python3 build.py pdf <本のid> <出力.pdf>")
+        bk = next((x for x in load_books() if x["id"] == a[1]), None) or die(f"本 {a[1]} がありません")
+        pathlib.Path(a[2]).write_bytes(make_pdf(bk["title"], bk.get("author", ""), pages_of(a[1]), bk.get("rotate")))
     elif a and a[0] == "skew":
         if len(a) != 2:
             die("python3 build.py skew <本のid>")
