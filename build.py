@@ -1,7 +1,10 @@
 """本棚（Books）：本のページの写真から PDF を作り、鍵付き（暗号）にして公開のサイトに載せる。
 
-  python3 build.py add <本のid> <写真…> [--title 書名] [--author 著者]   写真をページとして足す（元データ側に保存）
-  python3 build.py                                                     PDF を作って暗号にし、index.html を作り直す
+  python3 build.py add <本のid> <写真…> [--title 書名] [--author 著者] [--gray|--color] [--shot]
+      写真をページとして足す（元データ側に保存）。--shot＝PDF ビューアなどのスクショから、ページだけを切り出す
+      色のないページは自動で白黒にする（--gray＝全部白黒、--color＝全部カラー）
+  python3 build.py
+      PDF を作って暗号にし、index.html を作り直す
 
 元データ（写真・本の一覧・合言葉）は private のリポジトリ Books に置く（このリポジトリの隣に clone。場所は環境変数 BOOKS_DATA でも変えられる）。
 このリポジトリ（公開）には、暗号にしたもの（lock/）とページ（index.html）だけが入る。書名もファイル名も暗号の中にしか出ない。
@@ -80,7 +83,45 @@ def shot_time(path):
         return None
 
 
-def add(book_id, files, title=None, author=None, gray=None):
+def crop_shot(im):
+    """スクショ（PDF ビューアなどの画面）から、まるごと見えているページだけを切り出す（上下のバーや隣のページの切れ端を除く）。
+    画面の背景（左端の色）の行でページを区切り、いちばん高いまとまりをページとする。うまく取れないときは None"""
+    import numpy as np
+    g = np.asarray(im.convert("L")).astype(float)
+    H, W = g.shape
+    bg = float(np.median(g[:, 2:6]))
+    col = np.median(g[H // 4: 3 * H // 4, :], axis=0)
+    xs = np.where(np.abs(col - bg) > 6)[0]
+    if len(xs) < W // 3 or xs.min() < 4 or xs.max() > W - 5:
+        return None                                   # ページの左右の端が見えていない（拡大している）など
+    x0, x1 = int(xs.min()), int(xs.max())
+    # ページの左右の縁のすぐ内側が背景の色なら、ページの外（ページとページの間など）
+    strip = np.median(np.concatenate([g[:, x0 + 2:x0 + 9], g[:, x1 - 8:x1 - 1]], axis=1), axis=1)
+    gap = np.abs(strip - bg) <= 4
+    runs, y = [], 0
+    while y < H:
+        if gap[y]:
+            y += 1; continue
+        s = y
+        while y < H and not gap[y]:
+            y += 1
+        runs.append((s, y))
+    s, e = max(runs, key=lambda r: r[1] - r[0])
+    if s == 0 or e == H:
+        return None                                   # ページの上か下が画面からはみ出している
+    return im.crop((x0, s, x1 + 1, e))
+
+
+def is_gray(im):
+    """色のない（白黒の）ページか"""
+    import numpy as np
+    a = np.asarray(im.convert("RGB").reduce(4)).astype(int)
+    return int(np.abs(a - a.mean(axis=2, keepdims=True)).max()) <= 12
+
+
+def add(book_id, files, title=None, author=None, gray=None, shot=False):
+    """写真をページとして足す。gray：True＝白黒、False＝カラー、None（ふつう）＝ページごとに色がなければ白黒。
+    shot：スクショから、まるごと見えているページだけを切り出す"""
     from PIL import Image, ImageOps
     try:
         import pillow_heif; pillow_heif.register_heif_opener()  # iPhone の HEIC も読めるように（入っていれば）
@@ -93,27 +134,44 @@ def add(book_id, files, title=None, author=None, gray=None):
     if b is None:
         if not title:
             die(f"新しい本です。--title で書名を付けてください")
-        b = {"id": book_id, "title": title, "author": author or "", "added": datetime.date.today().isoformat(), "gray": bool(gray)}
+        b = {"id": book_id, "title": title, "author": author or "", "added": datetime.date.today().isoformat()}
         books.append(b)
     else:
         if title: b["title"] = title
         if author is not None: b["author"] = author
-        if gray is not None: b["gray"] = gray
+    if gray is not None:
+        b["gray"] = gray
     # 並び：全部に撮った時刻があればその順（撮った順＝ページ順）、なければファイル名の順
     files = [pathlib.Path(f) for f in files]
     times = [shot_time(f) for f in files]
     order = sorted(range(len(files)), key=(lambda i: (times[i], files[i].name)) if all(times) else (lambda i: files[i].name))
+    ims = []
+    for i in order:
+        im = ImageOps.exif_transpose(Image.open(files[i]))      # 写真の向きを直す
+        if shot:
+            c = crop_shot(im)
+            if c is None:
+                die(f"{files[i].name} からページを切り出せませんでした（ページ全体が画面に入るように撮ってください）。何も足していません")
+            im = c
+        ims.append((i, im))
+    if shot and len(ims) > 1:                                   # ページの大きさはふつう同じ。違うものは切り出しを確かめる
+        hs = sorted(im.height for _, im in ims)
+        mid = hs[len(hs) // 2]
+        for i, im in ims:
+            if abs(im.height - mid) > mid * 0.015:
+                print(f"注意: {files[i].name} の切り出し（{im.width}×{im.height}）が他のページ（高さ {mid}）と違います。確かめてください")
     out = DATA / "pages" / book_id
     out.mkdir(parents=True, exist_ok=True)
     n = len(pages_of(book_id))
-    for i in order:
-        im = ImageOps.exif_transpose(Image.open(files[i]))      # 写真の向きを直す
-        im = im.convert("L" if b.get("gray") else "RGB")
+    for i, im in ims:
+        g = b.get("gray")
+        im = im.convert("L" if g or (g is None and is_gray(im)) else "RGB")
         im.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
         n += 1
         dst = out / f"{n:04d}.jpg"
         im.save(dst, "JPEG", quality=JPEG_Q, optimize=True)     # EXIF（位置情報など）は付けない
-        print(f"  p.{n:>3}  ← {files[i].name}" + (f"（{times[i]}）" if all(times) else ""))
+        print(f"  p.{n:>3}  ← {files[i].name}（{im.width}×{im.height}・{'白黒' if im.mode == 'L' else 'カラー'}）"
+              + (f"　{times[i]}" if all(times) else ""))
     b["pages"] = n
     save_books(books)
     print(f"{b['title']}：{n} ページ")
@@ -205,9 +263,10 @@ if __name__ == "__main__":
             if x in ("--title", "--author"): opt[x[2:]] = next(it)
             elif x == "--gray": opt["gray"] = True
             elif x == "--color": opt["gray"] = False
+            elif x == "--shot": opt["shot"] = True
             else: rest.append(x)
         if len(rest) < 2:
-            die("python3 build.py add <本のid> <写真…> [--title 書名] [--author 著者] [--gray]")
-        add(rest[0], rest[1:], opt.get("title"), opt.get("author"), opt.get("gray"))
+            die("python3 build.py add <本のid> <写真…> [--title 書名] [--author 著者] [--gray|--color] [--shot]")
+        add(rest[0], rest[1:], opt.get("title"), opt.get("author"), opt.get("gray"), opt.get("shot", False))
     else:
         build()
