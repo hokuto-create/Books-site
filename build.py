@@ -2,7 +2,9 @@
 
   python3 build.py add <本のid> <写真…> [--title 書名] [--author 著者] [--gray|--color] [--shot]
       写真をページとして足す（元データ側に保存）。--shot＝PDF ビューアなどのスクショから、ページだけを切り出す
-      色のないページは自動で白黒にする（--gray＝全部白黒、--color＝全部カラー）
+      色のないページは自動で白黒にする（--gray＝全部白黒、--color＝全部カラー）。足したページの傾きも測る
+  python3 build.py skew <本のid>
+      本の全部のページの傾きを測り直す（0.2° 以上なら、PDF を作るときにまっすぐにする。画像は描き直さない）
   python3 build.py
       PDF を作って暗号にし、index.html を作り直す
 
@@ -95,9 +97,13 @@ def crop_shot(im):
     if len(xs) < W // 3 or xs.min() < 4 or xs.max() > W - 5:
         return None                                   # ページの左右の端が見えていない（拡大している）など
     x0, x1 = int(xs.min()), int(xs.max())
-    # ページの左右の縁のすぐ内側が背景の色なら、ページの外（ページとページの間など）
-    strip = np.median(np.concatenate([g[:, x0 + 2:x0 + 9], g[:, x1 - 8:x1 - 1]], axis=1), axis=1)
-    gap = np.abs(strip - bg) <= 4
+    # 行ごとに、ページの左右の縁のすぐ内側と、そのすぐ外（画面の背景）を比べる。外側の色も行ごとに取るので、
+    # 画面のボタンの影などで暗くなっているところでも見分けられる。ページの縁は、背景より明るい（白い余白）か、ずっと暗い（灰色の帯など）。
+    # 背景と同じか、少し暗いだけ（ページの影）なら、ページの外（ページとページの間など）
+    def page_like(a, b, c, d):
+        diff = np.median(g[:, a:b], axis=1) - np.median(g[:, c:d], axis=1)
+        return (diff > 4) | (diff < -12)
+    gap = ~(page_like(x0 + 2, x0 + 9, max(0, x0 - 8), x0 - 2) | page_like(x1 - 8, x1 - 1, x1 + 3, min(W, x1 + 9)))
     runs, y = [], 0
     while y < H:
         if gap[y]:
@@ -110,6 +116,86 @@ def crop_shot(im):
     if s == 0 or e == H:
         return None                                   # ページの上か下が画面からはみ出している
     return im.crop((x0, s, x1 + 1, e))
+
+
+def measure_skew(im):
+    """横書きの文字の行がまっすぐになる角度（度。画面で見て反時計回りが正）。2つの方法で測り、合うときだけ返す（合わなければ None）。
+    (1) 行ごとの黒い点の数 P(y) の2乗の和が最大になる角度（黒い点の総数は回しても一定なので、行ごとの数のばらつきが最大になる角度）。
+        ページの左半分と右半分で別々に探し、差が 0.15° 以内ならその平均
+    (2) 左半分・右半分それぞれの、左端と右端の細い帯で、行の並び（行ごとの黒い点の数）がいちばん重なる上下のずれ s を探し、
+        atan(s / 帯の間の距離)
+    (1) の平均と、(2) のどちらかの値が 0.15° 以内で合えば (1) の平均。図ばかり・文字が少ない・段組みが複雑なページは None。
+    縮めると細い線が薄くなって測り方が狂うので、元の大きさのまま測る"""
+    import math
+    import numpy as np
+    from PIL import Image
+    g = im.convert("L")
+    W, H = g.size
+    halves = ((int(W * .06), int(W * .49)), (int(W * .51), int(W * .94)))
+    def profile_angle(xa, xb):
+        bw = g.crop((xa, int(H * .1), xb, int(H * .9))).point(lambda v: 255 if v < 140 else 0)
+        if np.asarray(bw).mean() < 255 * 0.01:          # 黒がほとんどない（白紙など）
+            return None
+        def score(t):
+            p = np.asarray(bw.rotate(t, resample=Image.BICUBIC, fillcolor=0)).astype(np.float64).sum(axis=1)
+            return float((p ** 2).sum())
+        best = max(np.arange(-3, 3.01, 0.1), key=score)
+        return float(max(np.arange(best - 0.1, best + 0.101, 0.01), key=score))
+    blk = (np.asarray(g, dtype=np.float64) < 140).astype(np.float64)
+    def shift_angle(xa, xb, w=110):
+        y0, y1, m = int(H * .08), int(H * .92), 25
+        A = blk[y0:y1, xa:xa + w].sum(axis=1); A = A - A.mean()
+        sc = {}
+        for s in range(-m, m + 1):
+            B = blk[y0 + s:y1 + s, xb - w:xb].sum(axis=1); B = B - B.mean()
+            sc[s] = float((A * B).sum() / (math.sqrt((A * A).sum() * (B * B).sum()) + 1e-9))
+        s = max(sc, key=sc.get)
+        if sc[s] < 0.3 or abs(s) == m:                   # 行の並びがよく重ならない
+            return None
+        l, c, r = sc[s - 1], sc[s], sc[s + 1]           # 山の頂点を放物線で細かく
+        d = (l - r) / (2 * (l - 2 * c + r)) if l - 2 * c + r else 0.0
+        # 右の帯で行が s だけ下（y が大きい）にある＝右下がりに傾いている → 反時計回り（正）に回すとまっすぐ
+        return math.degrees(math.atan((s + d) / ((xb - w / 2) - (xa + w / 2))))
+    a, b = (profile_angle(*h) for h in halves)
+    if a is None or b is None or abs(a - b) > 0.15:
+        return None
+    p = (a + b) / 2
+    if not any(s is not None and abs(s - p) <= 0.15 for s in (shift_angle(*h) for h in halves)):
+        return None
+    return round(p, 2)
+
+
+SKEW_MIN = 0.2   # これより小さい傾きは直さない（測る誤差くらい）
+
+
+def skew(book_id, quiet=False, only=None):
+    """本のページの傾きを測り、SKEW_MIN 以上なら books.json の rotate（ページ番号 → 角度）に入れる。
+    PDF を作るときに、画像は描き直さず「この角度で描く」と指定してまっすぐにする（画質は落ちない）"""
+    from PIL import Image
+    books = load_books()
+    b = next((x for x in books if x["id"] == book_id), None)
+    if b is None:
+        die(f"本 {book_id} がありません")
+    rot = b.setdefault("rotate", {})
+    for p in pages_of(book_id):
+        n = str(int(p.stem))
+        if only is not None and int(n) not in only:
+            continue
+        with Image.open(p) as im:
+            a = measure_skew(im)
+        if a is not None and abs(a) >= SKEW_MIN:
+            rot[n] = a
+            msg = f"傾き {a:+.2f}° → まっすぐにする"
+        else:
+            rot.pop(n, None)
+            msg = "測れない（図が多い・文字が少ない）" if a is None else f"傾き {a:+.2f}°（直さない）"
+        if not quiet or n in rot:
+            print(f"  p.{int(n):>3}  {msg}")
+    if not rot:
+        b.pop("rotate")
+    else:
+        b["rotate"] = dict(sorted(rot.items(), key=lambda kv: int(kv[0])))
+    save_books(books)
 
 
 def is_gray(im):
@@ -154,12 +240,18 @@ def add(book_id, files, title=None, author=None, gray=None, shot=False):
                 die(f"{files[i].name} からページを切り出せませんでした（ページ全体が画面に入るように撮ってください）。何も足していません")
             im = c
         ims.append((i, im))
-    if shot and len(ims) > 1:                                   # ページの大きさはふつう同じ。違うものは切り出しを確かめる
-        hs = sorted(im.height for _, im in ims)
-        mid = hs[len(hs) // 2]
-        for i, im in ims:
-            if abs(im.height - mid) > mid * 0.015:
-                print(f"注意: {files[i].name} の切り出し（{im.width}×{im.height}）が他のページ（高さ {mid}）と違います。確かめてください")
+    if shot:
+        # 1冊のページの縦横比はふつう同じ。すでにあるページ（なければ今回のページの真ん中の値）と 1.5% 以上違えば、切り出しの誤りとみて何も足さない
+        have = pages_of(book_id)
+        if have:
+            with Image.open(have[0]) as p0:
+                ref = p0.height / p0.width
+        else:
+            rs = sorted(im.height / im.width for _, im in ims)
+            ref = rs[len(rs) // 2]
+        bad = [f"{files[i].name}（{im.width}×{im.height}）" for i, im in ims if abs(im.height / im.width - ref) > ref * 0.015]
+        if bad:
+            die("ページの縦横比が他のページと違います（切り出しの誤りかも）。何も足していません: " + "、".join(bad))
     out = DATA / "pages" / book_id
     out.mkdir(parents=True, exist_ok=True)
     n = len(pages_of(book_id))
@@ -175,11 +267,15 @@ def add(book_id, files, title=None, author=None, gray=None, shot=False):
     b["pages"] = n
     save_books(books)
     print(f"{b['title']}：{n} ページ")
+    skew(book_id, quiet=True, only=range(n - len(ims) + 1, n + 1))   # 足したページの傾きを測る（直すものだけ出す）
 
 
 # ---------- PDF（JPEG をそのまま埋め込む。作り直しても同じバイト列になるよう、日付は入れない） ----------
-def make_pdf(title, author, jpgs):
+def make_pdf(title, author, jpgs, rotate=None):
+    """rotate：ページ番号（1 から。文字列）→ まっすぐにする角度（度。反時計回りが正）。ページの真ん中を中心に回して描く"""
+    import math
     from PIL import Image
+    rotate = rotate or {}
     objs = []                       # objs[i] = obj 番号 i+1 の中身（bytes）
     def new(body=b""):
         objs.append(body); return len(objs)
@@ -192,7 +288,16 @@ def make_pdf(title, author, jpgs):
         H = round(A4_W * h / w, 2)
         img = new(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /%s /BitsPerComponent 8 /Filter /DCTDecode"
                   b" /Length %d >>\nstream\n" % (w, h, cs.encode(), len(data)) + data + b"\nendstream")
-        cmd = b"q %.2f 0 0 %.2f 0 0 cm /Im0 Do Q" % (A4_W, H)
+        rot = b""
+        a = rotate.get(str(int(p.stem)))
+        if a:
+            # ページの真ん中 (cx, cy) を中心に a 度回す：p' = R(p − c) + c。PDF の cm [cos sin −sin cos e f] で、
+            # (e, f) = c − R c。PDF は y が上向きなので、正の角度は画面で見て反時計回り（PIL の rotate と同じ向き）
+            t = math.radians(a)
+            cx, cy = A4_W / 2, H / 2
+            e, f = cx - (cx * math.cos(t) - cy * math.sin(t)), cy - (cx * math.sin(t) + cy * math.cos(t))
+            rot = b"%.6f %.6f %.6f %.6f %.2f %.2f cm " % (math.cos(t), math.sin(t), -math.sin(t), math.cos(t), e, f)
+        cmd = b"q " + rot + b"%.2f 0 0 %.2f 0 0 cm /Im0 Do Q" % (A4_W, H)
         cont = new(b"<< /Length %d >>\nstream\n" % len(cmd) + cmd + b"\nendstream")
         kids.append(new(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources << /XObject << /Im0 %d 0 R >> >>"
                         b" /Contents %d 0 R >>" % (pages_n, A4_W, H, img, cont)))
@@ -225,7 +330,7 @@ def build():
             jpgs = pages_of(b["id"])
             if not jpgs:
                 print(f"注意: {b['id']} にページがありません（飛ばします）"); continue
-            pdf = make_pdf(b["title"], b.get("author", ""), jpgs)
+            pdf = make_pdf(b["title"], b.get("author", ""), jpgs, b.get("rotate"))
             iv, ct = encrypt(pdf)
             fid = file_id(b["id"])
             parts = [ct[i:i + CHUNK] for i in range(0, len(ct), CHUNK)]
@@ -268,5 +373,9 @@ if __name__ == "__main__":
         if len(rest) < 2:
             die("python3 build.py add <本のid> <写真…> [--title 書名] [--author 著者] [--gray|--color] [--shot]")
         add(rest[0], rest[1:], opt.get("title"), opt.get("author"), opt.get("gray"), opt.get("shot", False))
+    elif a and a[0] == "skew":
+        if len(a) != 2:
+            die("python3 build.py skew <本のid>")
+        skew(a[1])
     else:
         build()
