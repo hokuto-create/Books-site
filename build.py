@@ -19,8 +19,8 @@ BASE = pathlib.Path(__file__).parent
 DATA = pathlib.Path(os.environ.get("BOOKS_DATA") or next((d for d in (BASE.parent / "Books", BASE.parent / "books") if d.exists()), BASE.parent / "Books"))
 LOCK = BASE / "lock"
 SALT, ITER = "books:site-key:v1", 600000  # 合言葉から鍵を作るとき（PBKDF2-SHA256）。変えると全端末で入れ直しになる
-MAX_SIDE = 2000            # ページの写真の長い辺（px）。文字が読める大きさで、ファイルを小さく
-JPEG_Q = 82
+MAX_SIDE = 3000            # ページの写真の長い辺（px）。A4 で約 250dpi（小さい添字・細い線まで読める）
+JPEG_Q = 92                # JPEG の画質。文字のまわりのにじみ（ブロックノイズ）が出ないくらい
 A4_W = 595.28              # PDF のページの幅（pt）＝A4 の幅。高さは写真の縦横比
 
 
@@ -262,7 +262,7 @@ def add(book_id, files, title=None, author=None, gray=None, shot=False):
         im.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
         n += 1
         dst = out / f"{n:04d}.jpg"
-        im.save(dst, "JPEG", quality=JPEG_Q, optimize=True)     # EXIF（位置情報など）は付けない
+        im.save(dst, "JPEG", quality=JPEG_Q, optimize=True, subsampling=0)     # 色も間引かない（赤字などがにじまない）。EXIF（位置情報など）は付けない
         print(f"  p.{n:>3}  ← {files[i].name}（{im.width}×{im.height}・{'白黒' if im.mode == 'L' else 'カラー'}）"
               + (f"　{times[i]}" if all(times) else ""))
     b["pages"] = n
